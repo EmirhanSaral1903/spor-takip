@@ -8,7 +8,7 @@ const FIELDS = [["kcal_min", "Kalori alt (kcal)", 500, 10000, "numeric"], ["kcal
   ["steps_min", "Adım alt", 0, 100000, "numeric"], ["steps_max", "Adım üst", 1, 100000, "numeric"],
   ["water_l", "Su (L)", 0.1, 15, "decimal"], ["weekly_workouts", "Haftalık antrenman", 1, 7, "numeric"],
   ["fat_g", "Yağ (g)", 1, 400, "numeric"], ["carb_g", "Karbonhidrat (g)", 0, 1200, "numeric"], ["height_cm", "Boy (cm)", 100, 250, "decimal"]];
-const BACKUP = "spor-son-yedek";
+const BACKUP = "spor-son-yedek", STARTED = "spor-baslangic", REMIND = 14;
 
 export function renderSettings(page) {
   const db = app.db, goals = db.goals(), items = db.supplements(), name = field("Yeni takviye");
@@ -58,14 +58,19 @@ function editGoals() {
 }
 
 // ------------------------------------------------------------- yedekleme
-export function backupAge() {
-  const last = localStorage.getItem(BACKUP);
-  return last ? daysBetween(last, todayIso()) : null;
+/** Kayıtlar bu telefonda başladığında (boş başlangıç veya geri yükleme) hatırlatma süresi de başlar. */
+export const startBackupClock = () => localStorage.setItem(STARTED, todayIso());
+/** İki haftadır yedek alınmadıysa Bugün sayfasında gösterilecek metin, yoksa null. */
+export function backupReminder() {
+  if (!localStorage.getItem(STARTED)) startBackupClock();
+  const last = localStorage.getItem(BACKUP), started = localStorage.getItem(STARTED), since = last > started ? last : started;
+  if (daysBetween(since, todayIso()) < REMIND) return null;
+  return last ? `Son yedeğin ${daysBetween(last, todayIso())} gün önce` : "Bu telefonda henüz yedek almadın";
 }
 function backupText() {
-  const last = localStorage.getItem(BACKUP), age = backupAge();
+  const last = localStorage.getItem(BACKUP);
   if (!last) return "Bu telefonda henüz yedek almadın.";
-  return `Son yedek: ${isoToTr(last)}.${age > 14 ? " İki haftadan eski, yenisini almanı öneririm." : ""}`;
+  return `Son yedek: ${isoToTr(last)}.${daysBetween(last, todayIso()) >= REMIND ? " İki haftadan eski, yenisini almanı öneririm." : ""}`;
 }
 
 export async function exportBackup() {

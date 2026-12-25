@@ -67,7 +67,7 @@ export function openAdd(iso, ideas = false) {
       toast(`${category}: ${item.name} eklendi`);
     }));
     draw();
-    body.append(h("div", { class: "stack" }, segment(D.MEALS, category, (value) => { category = value; }),
+    body.append(h("div", { class: "stack" }, segment(D.MEALS, category, (value) => { category = value; if (mode === "Bana öner") draw(); }),
       segment(["Listeden seç", "Bana öner"], mode, (value) => { mode = value; draw(); }), area));
   }, { tall: true });
 }
@@ -77,7 +77,7 @@ function ideaList(iso, category, redraw) {
   let meals = Math.min(mealsLeft(iso), 4), shown = 5;
   const draw = () => {
     const goals = db.goals(), eaten = db.dayTotals(iso);
-    const ideas = suggest(remaining(goals, eaten, meals), db.foods(), db.recipes(), db.frequentItems(), search.input.value);
+    const ideas = suggest(remaining(goals, eaten, meals), db.foods(), db.recipes(), db.frequentItems(), category(), search.input.value);
     box.replaceChildren(...ideas.slice(0, shown).map((idea) => h("div", { class: "card", style: "margin:0" }, idea.text.split(" + ").map((line) => h("div", {}, line)),
       h("div", { class: "row", style: "margin-top:8px" }, h("span", { class: "grow muted small" }, `${fmt(idea.kcal, 0)} kcal, ${fmt(idea.protein, 0)} g protein`),
         button("Ekle", () => { db.addMeals(iso, category(), idea.items); redraw(); meals = Math.max(meals - 1, 1); draw(); toast(`${category()} öğününe eklendi`); })))),

@@ -1,7 +1,7 @@
 // Antrenman: kayıt, programlar, hareketler ve esneme.
 import * as D from "./data.js";
-import { DAYS, EXERCISES, InputError, ROUTINES, STALL, findExercise, fmt, fmtInput, isoToTr, newRecords, nextTarget, parseNumber,
-  setsText, shiftDay, shortDate, todayIso, weekBounds } from "./calc.js";
+import { DAYS, EXERCISES, InputError, ROUTINES, STALL, findExercise, fmt, fmtInput, isoToTr, lastWeight, newRecords, nextTarget, parseNumber,
+  setsText, shiftDay, shortDate, todayIso, warmup, weekBounds } from "./calc.js";
 import { app, button, check, confirm, dateNav, field, guarded, h, icon, link, menu, more, round, segment, select, sheet, toast } from "./ui.js";
 import { HELPERS, PRIMARY, addToProgram, bodyMap, exerciseSearch, exerciseSheet, pickExercise, todaysRoutine } from "./shared.js";
 
@@ -69,17 +69,29 @@ function renderLog(page) {
     }), "wide"), note, button("Antrenmanı kaydet", saveWorkout, "primary wide")));
 }
 
+/** Isınma satırı: aynı kas grubunu daha önce çalıştıran bir hareket varsa gerekmez. */
+function warmupText(card, sessions) {
+  const group = (c) => findExercise(c.name)?.group ?? c.name, before = draft.cards.slice(0, draft.cards.indexOf(card));
+  if (draft.id || card.rows.some((r) => r.done) || before.some((c) => group(c) === group(card))) return "";
+  let typed = null;
+  try { typed = parseNumber(card.rows[0].w, "Ağırlık", { max: 1000 }); } catch { /* yarım yazılmış sayı */ }
+  const sets = warmup(card.name, typed || lastWeight(card.name, sessions));
+  return sets.length ? `Isınma: ${sets.map(([kilos, reps]) => `${fmt(kilos, 1)} kg × ${reps}`).join(", ")}` : "";
+}
+
 function exerciseCard(card) {
   const box = h("section", { class: "card" });
   const draw = () => {
     const sessions = app.db.performances(card.name, draft.date, draft.id, STALL), last = sessions[0];
     const target = nextTarget(card.name, sessions, card.sets, card.reps);
-    const inputs = [];
+    const inputs = [], warm = h("div", { class: "muted small" });
+    const showWarmup = () => { warm.textContent = warmupText(card, sessions); warm.hidden = !warm.textContent; };
+    showWarmup();
     const hintOf = (i) => { const [reps, weight] = last?.sets[i] ?? []; return { w: fmtInput(weight), r: reps === undefined ? "" : String(reps) }; };
     const rows = card.rows.map((row, i) => {
       const box = (key, label, mode) => {
         const input = h("input", { inputmode: mode, autocomplete: "off", value: row[key], placeholder: hintOf(i)[key], "aria-label": `${card.name}, ${i + 1}. set ${label}`,
-          oninput: () => { row[key] = input.value; keep(); }, onfocus: () => input.select() });
+          oninput: () => { row[key] = input.value; keep(); showWarmup(); }, onfocus: () => input.select() });
         return input;
       };
       const w = box("w", "ağırlık", "decimal"), r = box("r", "tekrar", "numeric");
@@ -98,6 +110,7 @@ function exerciseCard(card) {
         row.done = !row.done;
         tick.setAttribute("aria-pressed", String(row.done));
         keep();
+        showWarmup();
       }) }, icon("check"));
       return h("div", { class: "set" }, h("span", { class: "muted num" }, String(i + 1)), w, r, tick);
     });
@@ -117,6 +130,7 @@ function exerciseCard(card) {
         }, "danger"]])),
     h("div", { class: "muted small" }, last ? `Geçen sefer (${shortDate(last.date)}): ${setsText(last.sets)}${last.note ? ` (${last.note})` : ""}` : "Önceki kayıt yok"),
     target && h("div", { class: `hint ${HINTS[target[0]][1]}` }, HINTS[target[0]][0] + target[1]),
+    warm,
     h("div", { class: "set titles" }, h("span"), h("span", {}, "Ağırlık (kg)"), h("span", {}, "Tekrar / sn"), h("span", {}, "Bitti")),
     ...rows, noteField && h("div", { style: "margin-top:10px" }, noteField),
     button("+ Set", () => { card.rows.push(emptyRow()); draft.touched = true; keep(); draw(); }, "", { style: "margin-top:10px" })].filter(Boolean));

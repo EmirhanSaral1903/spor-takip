@@ -7,7 +7,7 @@ import { renderToday } from "./today.js";
 import { dropDraft, loadDraft, resetTraining, runTimer, training } from "./training.js";
 import { nutrition, resetFood } from "./food.js";
 import { progress, resetProgress } from "./progress.js";
-import { importBackup, renderSettings } from "./settings.js";
+import { importBackup, renderSettings, startBackupClock } from "./settings.js";
 
 const PAGES = [["Bugün", "home", renderToday], ["Antrenman", "barbell", training], ["Beslenme", "food", nutrition],
   ["İlerleme", "chart", progress], ["Ayarlar", "settings", renderSettings]];
@@ -55,6 +55,7 @@ app.replaceData = async (tables) => {
   await write({ ...tables, ready: true, previous });
   app.previous = previous;
   app.db = new Db(structuredClone(tables), save);
+  startBackupClock();
   dropDraft();
   closeAll();
   resetDay();

@@ -4,6 +4,7 @@ import { app, button, h, link, meter, s, toast } from "./ui.js";
 import { action, dailyRows, mealNow, mealsLeft, todaysRoutine } from "./shared.js";
 import { hasInput, startWorkout } from "./training.js";
 import { openAdd } from "./food.js";
+import { backupReminder, exportBackup } from "./settings.js";
 
 let details = false;
 
@@ -35,9 +36,10 @@ export function renderToday(page) {
       : planned ? action("barbell", planned.name, `${db.programExercises(planned.id).length} hareket. ${week}`, button("Başla", () => startWorkout(planned.id)))
         : action("barbell", "Bugün dinlenme günü", week, button("Programlar", () => app.show("Antrenman", "Programlar")));
 
-  const best = eaten < goals.kcal_min ? suggest(remaining(goals, totals, mealsLeft(today)), db.foods(), db.recipes(), db.frequentItems())[0] : null;
   const category = mealNow(), routine = todaysRoutine();
-  page.append(h("div", {}, training,
+  const best = eaten < goals.kcal_min ? suggest(remaining(goals, totals, mealsLeft(today)), db.foods(), db.recipes(), db.frequentItems(), category)[0] : null;
+  const reminder = backupReminder();
+  page.append(h("div", {}, reminder && action("save", "Yedek alma zamanı", reminder, button("Yedekle", exportBackup)), training,
     best ? action("food", `${category} önerisi`, best.text, button("Ekle", () => {
       db.addMeals(today, category, best.items);
       app.render();

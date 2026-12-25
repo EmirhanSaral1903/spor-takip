@@ -221,6 +221,23 @@ export function nextTarget(name, sessions, targetSets, targetReps) {
   return ["keep", `Bugünkü hedef: ${amount(name, weight, Math.min(worst + 1, top))}`];
 }
 
+/** Çalışma ağırlığından önceki ısınma setleri: [[ağırlık, tekrar], …]. Hafif ağırlıkta ve küçük kaslarda boş döner. */
+const WARM_GROUPS = ["Göğüs", "Sırt", "Omuz", "Bacak", "Kalça", "Tüm vücut"], BAR = 20;
+export function warmup(name, weight) {
+  const exercise = findExercise(name);
+  if (!weight || weight < BAR || isAssisted(name) || isTimed(name) || !isStrength(name)
+    || (exercise && !WARM_GROUPS.includes(exercise.group))) return [];
+  const plan = weight >= 60 ? [[0.35, 8], [0.6, 5], [0.8, 3]] : weight >= 40 ? [[0.5, 8], [0.75, 4]] : [[0.6, 8]];
+  const step = weight % 2.5 ? 2 : weight >= 40 ? 5 : 2.5, sets = [];
+  for (const [share, reps] of plan) {
+    let kilos = round(weight * share / step) * step;
+    if (exercise?.kind === "Halter") kilos = Math.max(kilos, BAR);      // boş bardan hafifi olmaz
+    if (kilos < weight * 0.9 && kilos > (sets.at(-1)?.[0] ?? 0)) sets.push([kilos, reps]);
+  }
+  return sets;
+}
+export const lastWeight = (name, sessions) => (sessions.length ? working(sessions[0].sets, isAssisted(name))[0] : 0);
+
 /** [[10, 40], [9, 40], [8, 42.5]] -> '40 kg × 10, 9 | 42,5 kg × 8' */
 export function setsText(sets) {
   const groups = [];
@@ -370,6 +387,7 @@ export function compareMeasurements(old, now) {
 // ---------------------------------------------------------- öğün önerisi
 const COUNTED = new Set(D.COUNTED), SUGGESTED = new Set(D.SUGGESTED);
 const SWEET = new Set(D.SWEET_CARBS), BREADS = new Set(D.BREADS), NAMES = new Set(D.FOODS.map((f) => f[0]));
+const MORNING = new Set(D.MORNING), MORNING_GREENS = new Set(D.MORNING_GREENS), SNACK_KCAL = 300, OFF_MEAL = 1, EGG_BREAKFAST = 0.25;
 const unitOf = (food) => food.portion_name.replace(/^1 /, "");
 
 export function foodAmount(food, grams) {
@@ -394,6 +412,15 @@ function role(food) {
     case "Diğer": return protein >= 0.3 ? "et" : carb >= 0.6 ? "karb" : "yemek";
     default: return null;
   }
+}
+
+const isCheese = (food) => low(food.name).includes("peynir");
+/** Tabak bu öğünde yenecek türden mi? Öğle ve akşam için içinde yemek olması gerekir. */
+function fits(plate, meal) {
+  const foods = plate.flatMap(([item]) => item.items ?? [item]);
+  if (meal === "Kahvaltı") return foods.every((f) => D.MORNING_KINDS.includes(f.kind) || MORNING.has(f.name));
+  if (meal === "Ara Öğün") return foods.every((f) => D.SNACK_KINDS.includes(f.kind) || SWEET.has(f.name));
+  return foods.some((f) => ["et", "karb", "yemek"].includes(role(f)));
 }
 
 function roundGrams(food, grams) {
@@ -424,8 +451,11 @@ export function remaining(goals, eaten, meals = 1) {
   return Object.fromEntries(Object.entries(left).map(([k, v]) => [k, Math.max(v, 0) / meals]));
 }
 
-/** Kalana uyan öğünler, en uygundan başlayarak: {items, text, kcal, protein, …}. query: "elimde ne var" */
-export function suggest(left, foods, recipes, frequent, query = "") {
+/** Kalana ve öğüne uyan tabaklar, en uygundan başlayarak: {items, text, kcal, protein, …}. query: "elimde ne var" */
+export function suggest(left, foods, recipes, frequent, meal, query = "") {
+  if (meal === "Ara Öğün" && left.kcal_most > SNACK_KCAL) {
+    left = Object.fromEntries(Object.entries(left).map(([k, v]) => [k, v * SNACK_KCAL / left.kcal_most]));
+  }
   const target = Math.min(Math.max(left.kcal, left.kcal_most * 0.6), left.kcal_most);
   if (target < 60) return [];
   const terms = query.split(",").map((t) => fold(t.trim())).filter(Boolean);
@@ -445,7 +475,7 @@ export function suggest(left, foods, recipes, frequent, query = "") {
   }));
   const allLoose = [...matches.values()].every((food) => !food || role(food) === null);
   const askedGreens = greens.filter((f) => asked(f.name));
-  const wantedGreens = askedGreens.length ? askedGreens : greens;
+  const wantedGreens = askedGreens.length ? askedGreens : meal === "Kahvaltı" ? greens.filter((f) => MORNING_GREENS.has(f.name)) : greens;
   const plates = [];
 
   const missing = (names) => {
@@ -454,10 +484,10 @@ export function suggest(left, foods, recipes, frequent, query = "") {
       || (terms.length && absent.length === terms.length && !allLoose)) return null;
     return absent.map((term) => [matches.get(term), matches.get(term).portion_g]);
   };
-  const plate = (protein, other, green = null) => {
-    const extras = missing([protein, other, green].filter(Boolean).map((f) => f.name));
+  const plate = (protein, other, ...sides) => {
+    const extras = missing([protein, other, ...sides].filter(Boolean).map((f) => f.name));
     if (!extras) return;
-    const fixed = [...extras, ...(green ? [[green, green.portion_g]] : [])];
+    const fixed = [...extras, ...sides.map((side) => [side, side.portion_g])];
     const kcal = target - sum(fixed.map(([f, g]) => f.kcal * g / 100));
     const need = left.protein - sum(fixed.map(([f, g]) => f.protein * g / 100));
     if (kcal < 40) return;
@@ -476,8 +506,11 @@ export function suggest(left, foods, recipes, frequent, query = "") {
     [eggs, breads, true], [dairy, sweets, false]]) {
     for (const protein of proteins) {
       for (const other of others) {
-        const green = withGreen && wantedGreens.length && target >= 300 && role(other) !== "yemek";
-        plate(protein, other, green ? nextGreen() : null);
+        const sides = withGreen && wantedGreens.length && target >= 300 && role(other) !== "yemek" ? [nextGreen()] : [];
+        plate(protein, other, ...sides);
+        if (meal === "Kahvaltı" && eggs.includes(protein) && !isCheese(protein)) {
+          for (const cheese of eggs.filter(isCheese)) plate(protein, other, cheese, ...sides);
+        }
       }
     }
   }
@@ -490,14 +523,14 @@ export function suggest(left, foods, recipes, frequent, query = "") {
     const extras = missing([recipe.name, ...recipe.items.map((i) => i.name)]);
     if (extras) plates.push([[recipe, recipe.grams * share], ...extras]);
   }
-  return varied(plates.map((items) => idea(items, left, target, frequent)));
+  return varied(plates.map((items) => idea(items, left, target, frequent, meal)));
 }
 
 /** Besinde 100 g, tarifte tarifin toplamı üzerinden değerler. */
 export const itemMacros = (item, grams) => (item.items
   ? Object.fromEntries(D.MACROS.map((key) => [key, item[key] * grams / item.grams])) : scaleFood(item, grams));
 
-function idea(plate, left, target, frequent) {
+function idea(plate, left, target, frequent, meal) {
   const macros = plate.map(([item, grams]) => itemMacros(item, grams));
   const result = Object.fromEntries(D.MACROS.map((key) => [key, sum(macros.map((m) => m[key]))]));
   const need = left.protein;
@@ -507,6 +540,8 @@ function idea(plate, left, target, frequent) {
     + 0.4 * Math.max(0, result.protein - need - 10) / Math.max(need, 20)
     + 0.5 * Math.max(0, result.fat - left.fat) / Math.max(left.fat, 15)
     - 0.06 * Math.min(result.fiber, 10) / 10
+    + (fits(plate, meal) ? 0 : OFF_MEAL)
+    - (meal === "Kahvaltı" && plate.length > 2 && plate[0][0].kind === "Yumurta ve peynir" ? EGG_BREAKFAST : 0)
     - 0.05 * plate.filter(([item]) => item.name in frequent || item.items).length;
   result.text = plate.map(([item, grams]) => (item.items
     ? (grams !== item.grams ? `${fmt(grams / item.grams, 2)} × ${item.name}` : item.name)
